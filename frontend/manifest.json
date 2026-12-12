@@ -1,0 +1,10 @@
+{
+  "name": "HK Speed Sentinel",
+  "short_name": "HK Sentinel",
+  "description": "Hong Kong Temporary Police Speed Camera Radar & RTHK Safe Driving Speed Monitor",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080c14",
+  "theme_color": "#080c14",
+  "orientation": "portrait-primary"
+}

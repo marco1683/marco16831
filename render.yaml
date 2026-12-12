@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: hk-speed-sentinel
+    runtime: docker
+    region: singapore
+    plan: free
+    envVars:
+      - key: AUTO_SCAN_ENABLED
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: "gemini-2.5-flash"

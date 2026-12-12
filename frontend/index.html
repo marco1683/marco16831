@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#080c14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>HK Speed Sentinel — Live Police Speed Camera Radar</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-dot" id="liveDot"></div>
+        <div>
+          <div class="brand-title">HK SPEED SENTINEL</div>
+          <div class="brand-sub" id="statusSub">RTHK Safe Speed Monitor · Hong Kong</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="btn btn-sm btn-pill" id="btnLangToggle" title="Switch Voice Language">
+          EN / 粵語: <span id="langLabel">EN</span>
+        </button>
+        <button class="btn btn-sm btn-pill" id="btnTestVoice" title="Test Tactical Voice">
+          🔊 Test Voice
+        </button>
+        <button class="btn btn-sm btn-pill" id="btnMuteToggle" title="Mute/Unmute">
+          🔔 On
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left: Interactive Hong Kong Radar Map + HUD -->
+      <section class="map-stage">
+        <div id="map"></div>
+
+        <!-- Telemetry HUD -->
+        <div class="hud-telemetry">
+          <div class="hud-box">
+            <div class="hud-label">Speed</div>
+            <div class="hud-value" id="hudSpeed">0</div>
+            <div class="hud-unit">km/h</div>
+          </div>
+          <div class="hud-box">
+            <div class="hud-label">Nearest Temp</div>
+            <div class="hud-value alert-green" id="hudNearest">--</div>
+            <div class="hud-unit" id="hudNearestRoad">No active threat</div>
+          </div>
+        </div>
+
+        <!-- Proximity Alert Banner -->
+        <div class="alert-banner" id="alertBanner">
+          <div class="alert-top">
+            <span class="alert-badge" id="alertBadge">POLICE SPEED CHECK AHEAD</span>
+            <span class="alert-dist" id="alertDist">450m</span>
+          </div>
+          <div class="alert-road" id="alertRoad">Tolo Highway · 吐露港公路</div>
+          <div class="alert-sub" id="alertSub">Kowloon bound · near Hong Kong Science Park · Limit 100 km/h</div>
+          <div class="alert-progress-track">
+            <div class="alert-progress-fill" id="alertProgress" style="width: 50%"></div>
+          </div>
+        </div>
+
+        <!-- Floating Bottom Map Controls -->
+        <div class="map-controls">
+          <div class="map-controls-group">
+            <button class="btn btn-primary" id="btnDriveMode">🚗 Start GPS Drive Mode</button>
+          </div>
+          <div class="map-controls-group">
+            <select class="sim-select" id="simRouteSelect" aria-label="Simulate HK Route">
+              <option value="tolo">Sim: Tolo Hwy → Science Park</option>
+              <option value="iec">Sim: Island Eastern Corridor → Taikoo</option>
+              <option value="wkh">Sim: West Kowloon Hwy → Nam Cheong</option>
+            </select>
+            <button class="btn btn-amber btn-sm" id="btnSimulateDrive">▶ Simulate Drive</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Active Locations, RTHK Radio Monitor & Quick Report -->
+      <aside class="side-panel">
+        <nav class="tabs">
+          <button class="tab-btn active" data-tab="locations">🚨 Active (<span id="tabTempCount">0</span>)</button>
+          <button class="tab-btn" data-tab="radio">📻 RTHK Radio</button>
+          <button class="tab-btn" data-tab="report">➕ Report &amp; Setup</button>
+        </nav>
+
+        <!-- TAB 1: Active Temporary Speed Camera Locations -->
+        <div class="tab-content active" id="tab-locations">
+          <div class="stats-grid">
+            <div class="stat-card">
+              <div class="stat-num" style="color: var(--accent-red)" id="statTemp">0</div>
+              <div class="stat-label">Active Sudden Cams</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-num" style="color: var(--accent-cyan)" id="statNextRthk">--:--</div>
+              <div class="stat-label">Next RTHK Bulletin</div>
+            </div>
+          </div>
+
+          <div class="voice-brief-row">
+            <button class="btn btn-primary" id="btnReadAll">🎙️ Speak All Locations</button>
+            <button class="btn btn-sm" id="btnRefreshCams">↻ Refresh</button>
+          </div>
+
+          <div class="section-header">
+            <span class="section-title">Safe Driving Speed Locations (Temporary)</span>
+          </div>
+
+          <div id="tempCameraList">
+            <div class="empty-state">
+              No active temporary speed cameras reported right now.<br /><br />
+              Go to <strong>📻 RTHK Radio</strong> to scan live RTHK audio or simulate a traffic bulletin!
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Live RTHK Radio Monitor & AI Extractor -->
+        <div class="tab-content" id="tab-radio">
+          <div class="panel-box">
+            <h3>📡 Live RTHK Radio Scanner</h3>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 10px;">
+              Captures live HLS audio directly from RTHK Radio 1 (Cantonese) or Radio 3 (English) and extracts
+              "Safe driving speed locations" (安全車速位置).
+            </p>
+            <div class="btn-row">
+              <button class="btn btn-danger btn-sm" id="btnScanR1">🎙️ Scan Live RTHK 1 (粵)</button>
+              <button class="btn btn-primary btn-sm" id="btnScanR3">🎙️ Scan Live RTHK 3 (EN)</button>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <h3>⚡ Instant Test — Simulate RTHK Bulletin</h3>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 8px;">
+              Test the full extraction, map pinning, voice briefing, and drive alerts right now:
+            </p>
+            <div class="btn-row">
+              <button class="btn btn-amber btn-sm" id="btnSimR1">Simulate RTHK 1 (Cantonese)</button>
+              <button class="btn btn-green btn-sm" id="btnSimR3">Simulate RTHK 3 (English)</button>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <h3>📝 Parse Any Traffic Bulletin / Report</h3>
+            <textarea
+              class="form-textarea"
+              id="bulletinInput"
+              placeholder="Paste Cantonese or English traffic news, e.g. 安全車速位置：吐露港公路往九龍方向近科學園，東區走廊往柴灣方向近太古城"
+            ></textarea>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm" id="btnParseBulletin">Extract &amp; Pin Locations</button>
+            </div>
+          </div>
+
+          <div class="section-header">
+            <span class="section-title">Recent RTHK Radio Scan Logs</span>
+          </div>
+          <div id="radioLogsList">
+            <div class="empty-state">No radio scans yet.</div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Quick Report & Settings -->
+        <div class="tab-content" id="tab-report">
+          <div class="panel-box">
+            <h3>📍 1-Tap Report Temporary Police Camera</h3>
+            <label class="form-label" for="hotspotSelect">Quick-Pick HK Corridor</label>
+            <select class="form-select" id="hotspotSelect">
+              <option value="">-- Choose a Hong Kong road hotspot --</option>
+            </select>
+
+            <label class="form-label" for="reportRoad">Or Enter Road / Location Name</label>
+            <input class="form-input" id="reportRoad" placeholder="e.g. Tolo Highway near Science Park" />
+
+            <label class="form-label" for="reportDirection">Direction (optional)</label>
+            <input class="form-input" id="reportDirection" placeholder="e.g. Kowloon bound / 往九龍方向" />
+
+            <div class="btn-row">
+              <button class="btn btn-danger btn-sm" id="btnSubmitReport">🚨 Pin Temporary Camera</button>
+              <button class="btn btn-sm" id="btnReportMyGPS">📍 Pin at My GPS</button>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <h3>⚙️ AI Radio Transcription &amp; Auto-Scan</h3>
+            <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 8px;" id="geminiStatusText">
+              Checking Gemini API status...
+            </div>
+            <label class="form-label" for="geminiKeyInput">Gemini API Key (for live RTHK audio STT)</label>
+            <input
+              class="form-input"
+              id="geminiKeyInput"
+              type="password"
+              placeholder="AIza... (optional for simulated/local text mode)"
+            />
+
+            <label class="form-label" style="display: flex; align-items: center; gap: 8px; margin-top: 12px; cursor: pointer;">
+              <input type="checkbox" id="autoScanCheck" />
+              <span>Auto-scan RTHK every half hour (:01 &amp; :31 HKT)</span>
+            </label>
+
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm" id="btnSaveSettings">💾 Save Settings</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="/static/voice.js?v=3"></script>
+  <script src="/static/app.js?v=3"></script>
+</body>
+</html>
