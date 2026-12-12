@@ -268,6 +268,15 @@ def dismiss_temp_camera(cam_id: int) -> bool:
     return ok
 
 
+def clear_all_temp_cameras() -> int:
+    conn = get_conn()
+    cur = conn.execute("UPDATE temp_cameras SET status = 'expired' WHERE status = 'active'")
+    conn.commit()
+    changed = cur.rowcount
+    conn.close()
+    return changed
+
+
 def add_radio_log(
     station: str,
     duration_sec: int,

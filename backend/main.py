@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from .config import AUTO_SCAN_ENABLED, GEMINI_API_KEY, RTHK_STREAMS, SCAN_WINDOW_SECONDS
 from .database import (
     add_or_refresh_temp_camera,
+    clear_all_temp_cameras,
     dismiss_temp_camera,
     get_setting,
     init_db,
@@ -251,6 +252,12 @@ async def report_temp_camera(payload: TempCameraReport) -> Dict[str, Any]:
         ttl_minutes=payload.ttl_minutes,
     )
     return {"ok": True, "camera": cam}
+
+
+@app.delete("/api/cameras/temp")
+async def delete_all_temp_cameras() -> Dict[str, Any]:
+    cleared = clear_all_temp_cameras()
+    return {"ok": True, "cleared": cleared}
 
 
 @app.delete("/api/cameras/temp/{cam_id}")

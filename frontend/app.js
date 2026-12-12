@@ -361,9 +361,22 @@ function stopDriveSimulator() {
   if (state.simTimer) clearInterval(state.simTimer);
   state.simTimer = null;
   state.simActive = false;
+  state.userPos = null;
+  if (state.driverMarker) {
+    state.map.removeLayer(state.driverMarker);
+    state.driverMarker = null;
+  }
+  document.getElementById("hudSpeed").textContent = "0";
+  document.getElementById("hudNearest").textContent = "--";
+  document.getElementById("hudNearest").className = "hud-value alert-green";
+  document.getElementById("hudNearestRoad").textContent = "No active threat";
+  document.getElementById("alertBanner").classList.remove("visible", "early");
+  window.voiceEngine.stopSpeaking();
+
   const btn = document.getElementById("btnSimulateDrive");
   btn.textContent = "▶ Simulate Drive";
   btn.className = "btn btn-amber btn-sm";
+  renderTempCameraList();
 }
 
 async function toggleDriveSimulator() {
@@ -573,6 +586,12 @@ function bindEvents() {
   });
 
   document.getElementById("btnRefreshCams").addEventListener("click", fetchCameras);
+  document.getElementById("btnClearAllCams").addEventListener("click", async () => {
+    stopDriveSimulator();
+    await fetch("/api/cameras/temp", { method: "DELETE" });
+    await fetchCameras();
+    showToast("All cameras cleared!");
+  });
   document.getElementById("btnDriveMode").addEventListener("click", toggleDriveMode);
   document.getElementById("btnSimulateDrive").addEventListener("click", toggleDriveSimulator);
 
