@@ -1,3 +1,12 @@
+---
+title: HK Speed Sentinel
+emoji: 🚨
+colorFrom: red
+colorTo: blue
+sdk: docker
+app_port: 7860
+---
+
 # HK Speed Sentinel 🚨🇭🇰
 
 A mobile-first PWA + Python backend that tracks **Hong Kong temporary police speed cameras** ("Safe driving speed locations" / 「安全車速位置」 announced on RTHK Radio) alongside all **official Transport Department fixed speed enforcement cameras**, complete with a **2-stage tactical co-driver voice alert system** (English & Cantonese).
