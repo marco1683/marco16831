@@ -30,6 +30,7 @@ RTHK_STREAMS = {
 }
 
 # AI Transcription / Extraction API Keys (can also be updated at runtime via Settings)
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()

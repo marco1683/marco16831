@@ -198,14 +198,22 @@
           <div class="panel-box">
             <h3>⚙️ AI Radio Transcription &amp; Auto-Scan</h3>
             <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 8px;" id="geminiStatusText">
-              Checking Gemini API status...
+              Checking AI transcription status...
             </div>
-            <label class="form-label" for="geminiKeyInput">Gemini API Key (for live RTHK audio STT)</label>
+            <label class="form-label" for="groqKeyInput">Groq API Key — Recommended (Free in HK at console.groq.com)</label>
+            <input
+              class="form-input"
+              id="groqKeyInput"
+              type="password"
+              placeholder="gsk_... (free Whisper + Llama, no credit card)"
+            />
+
+            <label class="form-label" for="geminiKeyInput">Or Gemini API Key (optional)</label>
             <input
               class="form-input"
               id="geminiKeyInput"
               type="password"
-              placeholder="AIza... (optional for simulated/local text mode)"
+              placeholder="AIza... (optional)"
             />
 
             <label class="form-label" style="display: flex; align-items: center; gap: 8px; margin-top: 12px; cursor: pointer;">
@@ -229,7 +237,7 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/voice.js?v=4"></script>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/voice.js?v=5"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

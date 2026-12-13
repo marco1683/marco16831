@@ -2,12 +2,15 @@ import asyncio
 import base64
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin
 
 import httpx
 
-from .config import GEMINI_API_KEY, GEMINI_MODEL, OPENAI_API_KEY, RTHK_STREAMS
+from .config import GEMINI_API_KEY, GEMINI_MODEL, GROQ_API_KEY, OPENAI_API_KEY, RTHK_STREAMS
 from .database import (
     add_or_refresh_temp_camera,
     add_radio_log,
@@ -43,6 +46,10 @@ Task:
 }
 If NO speed camera / safe driving speed locations are mentioned in this clip, return "locations": [].
 """.strip()
+
+
+def _get_active_groq_key() -> str:
+    return get_setting("groq_api_key", "") or GROQ_API_KEY
 
 
 def _get_active_gemini_key() -> str:
@@ -340,14 +347,91 @@ async def persist_extracted_locations(
     return saved
 
 
+def _wrap_aac_to_m4a(aac_bytes: bytes) -> Tuple[bytes, str, str]:
+    """Wrap raw ADTS AAC into an M4A container using ffmpeg if available (for Groq Whisper)."""
+    if shutil.which("ffmpeg"):
+        with tempfile.NamedTemporaryFile(suffix=".aac") as f_in, tempfile.NamedTemporaryFile(suffix=".m4a") as f_out:
+            f_in.write(aac_bytes)
+            f_in.flush()
+            proc = subprocess.run(
+                ["ffmpeg", "-y", "-i", f_in.name, "-c:a", "copy", "-bsf:a", "aac_adtstoasc", f_out.name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if proc.returncode == 0:
+                f_out.seek(0)
+                data = f_out.read()
+                if data:
+                    return data, "rthk.m4a", "audio/mp4"
+    return aac_bytes, "rthk.m4a", "audio/mp4"
+
+
+async def analyze_audio_with_groq(
+    aac_bytes: bytes, api_key: str, station_key: str = "rthk_radio1"
+) -> Dict[str, Any]:
+    """Transcribe RTHK live audio using Groq Whisper Large v3 Turbo + extract HK speed camera locations."""
+    audio_data, filename, mime = _wrap_aac_to_m4a(aac_bytes)
+    lang_hint = "zh" if station_key == "rthk_radio1" else "en"
+    prompt_hint = (
+        "香港電台交通消息，安全車速位置，吐露港公路，東區走廊，龍翔道，屯門公路，西九龍公路，公主道，觀塘繞道"
+        if lang_hint == "zh"
+        else "RTHK Radio 3 Traffic News, safe driving speed locations, Tolo Highway, Island Eastern Corridor, Lung Cheung Road, Tuen Mun Road"
+    )
+
+    async with httpx.AsyncClient(timeout=45.0) as client:
+        stt_resp = await client.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            data={
+                "model": "whisper-large-v3-turbo",
+                "language": lang_hint,
+                "prompt": prompt_hint,
+                "response_format": "json",
+            },
+            files={"file": (filename, audio_data, mime)},
+        )
+        stt_resp.raise_for_status()
+        transcript = (stt_resp.json().get("text") or "").strip()
+
+        if not transcript:
+            return {"transcript": "", "locations": []}
+
+        # Use Groq Llama 3.3 70B to extract only announced temporary speed camera locations
+        try:
+            llm_resp = await client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "llama-3.3-70b-versatile",
+                    "temperature": 0.1,
+                    "messages": [
+                        {"role": "system", "content": GEMINI_EXTRACTION_PROMPT},
+                        {"role": "user", "content": f"Traffic bulletin transcript:\n{transcript}"},
+                    ],
+                },
+            )
+            llm_resp.raise_for_status()
+            content = llm_resp.json()["choices"][0]["message"]["content"]
+            parsed = _parse_json_from_llm(content)
+            parsed["transcript"] = transcript
+            return parsed
+        except Exception:
+            fallback = local_extract_locations_from_text(transcript)
+            fallback["transcript"] = transcript
+            return fallback
+
+
 async def scan_rthk_station(station_key: str = "rthk_radio1", duration_sec: int = 20) -> Dict[str, Any]:
     """
     Live end-to-end RTHK scan:
     1. Captures real HLS audio from RTHK Radio 1 or Radio 3.
-    2. Sends audio to Gemini API (if GEMINI_API_KEY is configured).
-    3. Extracts & geocodes any announced "Safe driving speed locations".
-    4. Logs result to radio_logs.
+    2. Transcribes & extracts locations via Groq (free in HK!) or Gemini API.
+    3. Geocodes any announced "Safe driving speed locations" and logs result.
     """
+    groq_key = _get_active_groq_key()
     gemini_key = _get_active_gemini_key()
 
     try:
@@ -363,14 +447,14 @@ async def scan_rthk_station(station_key: str = "rthk_radio1", duration_sec: int 
             )
             return {"ok": False, "log": log, "cameras": [], "audio_bytes": 0}
 
-        if not gemini_key:
+        if not groq_key and not gemini_key:
             log = add_radio_log(
                 station=station_key,
                 duration_sec=actual_sec,
-                transcript=f"[Live RTHK audio captured: {len(aac_bytes) // 1024} KB AAC ({actual_sec}s). Add GEMINI_API_KEY in Settings to enable automatic speech-to-text extraction.]",
+                transcript=f"[Live RTHK audio captured: {len(aac_bytes) // 1024} KB AAC ({actual_sec}s). Add a free GROQ_API_KEY (works in HK!) in Setup to transcribe.]",
                 extracted_count=0,
                 status="audio_captured_no_key",
-                error_message="GEMINI_API_KEY not configured",
+                error_message="GROQ_API_KEY / GEMINI_API_KEY not configured",
             )
             return {
                 "ok": True,
@@ -381,7 +465,10 @@ async def scan_rthk_station(station_key: str = "rthk_radio1", duration_sec: int 
                 "cameras": [],
             }
 
-        result = await analyze_audio_with_gemini(aac_bytes, gemini_key)
+        if groq_key:
+            result = await analyze_audio_with_groq(aac_bytes, groq_key, station_key=station_key)
+        else:
+            result = await analyze_audio_with_gemini(aac_bytes, gemini_key)
         transcript = result.get("transcript", "")
         locations = result.get("locations", [])
         saved = await persist_extracted_locations(locations, source=station_key)

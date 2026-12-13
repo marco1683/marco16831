@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .config import AUTO_SCAN_ENABLED, GEMINI_API_KEY, RTHK_STREAMS, SCAN_WINDOW_SECONDS
+from .config import AUTO_SCAN_ENABLED, GEMINI_API_KEY, GROQ_API_KEY, RTHK_STREAMS, SCAN_WINDOW_SECONDS
 from .database import (
     add_or_refresh_temp_camera,
     clear_all_temp_cameras,
@@ -116,6 +116,7 @@ class BulletinRequest(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    groq_api_key: Optional[str] = None
     gemini_api_key: Optional[str] = None
     auto_scan_enabled: Optional[bool] = None
     default_station: Optional[str] = None
@@ -167,6 +168,7 @@ async def synthesize_tts(req: TTSRequest):
 async def get_status() -> Dict[str, Any]:
     temp_cams = list_temp_cameras()
     logs = list_radio_logs(limit=50)
+    groq_configured = bool(get_setting("groq_api_key", "") or GROQ_API_KEY)
     gemini_configured = bool(get_setting("gemini_api_key", "") or GEMINI_API_KEY)
     auto_scan = get_setting("auto_scan_enabled", "true" if AUTO_SCAN_ENABLED else "false") == "true"
     return {
@@ -174,6 +176,7 @@ async def get_status() -> Dict[str, Any]:
         "hkt_time": now_hkt().isoformat(),
         "temp_cameras_active": len(temp_cams),
         "radio_scans_count": len(logs),
+        "groq_configured": groq_configured,
         "gemini_configured": gemini_configured,
         "auto_scan_enabled": auto_scan,
         "default_station": get_setting("default_station", "rthk_radio1"),
@@ -296,9 +299,13 @@ async def get_hotspots() -> Dict[str, Any]:
 
 @app.get("/api/settings")
 async def read_settings() -> Dict[str, Any]:
+    g_key = get_setting("groq_api_key", "") or GROQ_API_KEY
+    g_masked = f"{g_key[:6]}...{g_key[-4:]}" if len(g_key) > 12 else ("configured" if g_key else "")
     key = get_setting("gemini_api_key", "") or GEMINI_API_KEY
     masked = f"{key[:6]}...{key[-4:]}" if len(key) > 12 else ("configured" if key else "")
     return {
+        "groq_configured": bool(g_key),
+        "groq_key_masked": g_masked,
         "gemini_configured": bool(key),
         "gemini_key_masked": masked,
         "auto_scan_enabled": get_setting("auto_scan_enabled", "true" if AUTO_SCAN_ENABLED else "false") == "true",
@@ -308,6 +315,8 @@ async def read_settings() -> Dict[str, Any]:
 
 @app.post("/api/settings")
 async def update_settings(payload: SettingsUpdate) -> Dict[str, Any]:
+    if payload.groq_api_key is not None:
+        set_setting("groq_api_key", payload.groq_api_key.strip())
     if payload.gemini_api_key is not None:
         set_setting("gemini_api_key", payload.gemini_api_key.strip())
     if payload.auto_scan_enabled is not None:

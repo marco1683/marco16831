@@ -495,10 +495,12 @@ async function fetchSettings() {
     const data = await res.json();
     document.getElementById("autoScanCheck").checked = !!data.auto_scan_enabled;
     const statusEl = document.getElementById("geminiStatusText");
-    if (data.gemini_configured) {
+    if (data.groq_configured) {
+      statusEl.innerHTML = `<span class="pill pill-green">Groq Whisper Connected (${data.groq_key_masked})</span> Live RTHK Cantonese &amp; English AI transcription enabled!`;
+    } else if (data.gemini_configured) {
       statusEl.innerHTML = `<span class="pill pill-green">Gemini API Connected (${data.gemini_key_masked})</span> Live RTHK audio AI transcription enabled.`;
     } else {
-      statusEl.innerHTML = `<span class="pill pill-amber">No Gemini API Key</span> Live RTHK HLS audio capture works, and local text/simulation mode works immediately. Add a free Gemini key to transcribe live radio audio.`;
+      statusEl.innerHTML = `<span class="pill pill-amber">No AI Key Yet</span> Get a free key in Hong Kong at <strong>console.groq.com</strong> (no credit card) to enable live RTHK audio transcription.`;
     }
   } catch (e) {}
 }
@@ -673,15 +675,18 @@ function bindEvents() {
 
   // Settings
   document.getElementById("btnSaveSettings").addEventListener("click", async () => {
+    const groqKey = document.getElementById("groqKeyInput").value.trim();
     const key = document.getElementById("geminiKeyInput").value.trim();
     const autoScan = document.getElementById("autoScanCheck").checked;
     const body = { auto_scan_enabled: autoScan };
+    if (groqKey) body.groq_api_key = groqKey;
     if (key) body.gemini_api_key = key;
     await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    document.getElementById("groqKeyInput").value = "";
     document.getElementById("geminiKeyInput").value = "";
     await fetchSettings();
     showToast("Settings saved!");
