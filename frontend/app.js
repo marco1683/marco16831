@@ -500,7 +500,7 @@ async function fetchSettings() {
     } else if (data.gemini_configured) {
       statusEl.innerHTML = `<span class="pill pill-green">Gemini API Connected (${data.gemini_key_masked})</span> Live RTHK audio AI transcription enabled.`;
     } else {
-      statusEl.innerHTML = `<span class="pill pill-amber">No AI Key Yet</span> Get a free key in Hong Kong at <strong>console.groq.com</strong> (no credit card) to enable live RTHK audio transcription.`;
+      statusEl.innerHTML = `<span class="pill pill-green">Built-in Free Speech-to-Text Active</span> Live RTHK Cantonese (zh-HK) &amp; English transcription works automatically — no API key needed!`;
     }
   } catch (e) {}
 }

@@ -10,6 +10,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+import speech_recognition as sr
+
 from .config import GEMINI_API_KEY, GEMINI_MODEL, GROQ_API_KEY, OPENAI_API_KEY, RTHK_STREAMS
 from .database import (
     add_or_refresh_temp_camera,
@@ -262,40 +264,145 @@ async def analyze_text_with_gemini(bulletin_text: str, api_key: str) -> Dict[str
     return _parse_json_from_llm(text)
 
 
-def local_extract_locations_from_text(bulletin_text: str) -> Dict[str, Any]:
+SPEED_CONTEXT_KEYWORDS = [
+    "安全車速",
+    "車速位置",
+    "安全駕駛",
+    "流動偵速",
+    "偵速",
+    "測速",
+    "快相",
+    "雷達",
+    "雷射槍",
+    "safe driving",
+    "safe speed",
+    "speed location",
+    "speed camera",
+    "speed check",
+    "speed enforcement",
+]
+
+
+def _convert_aac_to_wav(aac_bytes: bytes) -> Optional[bytes]:
+    """Convert raw ADTS AAC bytes to 16kHz mono PCM WAV using ffmpeg (Linux/Docker) or afconvert (macOS)."""
+    with tempfile.NamedTemporaryFile(suffix=".adts") as f_in, tempfile.NamedTemporaryFile(suffix=".wav") as f_out:
+        f_in.write(aac_bytes)
+        f_in.flush()
+        if shutil.which("ffmpeg"):
+            cmd = [
+                "ffmpeg", "-y", "-f", "aac", "-i", f_in.name,
+                "-ac", "1", "-ar", "16000", "-f", "wav", f_out.name,
+            ]
+        elif shutil.which("afconvert"):
+            cmd = [
+                "afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1",
+                f_in.name, f_out.name,
+            ]
+        else:
+            return None
+
+        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if proc.returncode != 0:
+            return None
+        f_out.seek(0)
+        return f_out.read()
+
+
+def _recognize_wav_sync(wav_bytes: bytes, lang: str) -> str:
+    recognizer = sr.Recognizer()
+    with tempfile.NamedTemporaryFile(suffix=".wav") as f_wav:
+        f_wav.write(wav_bytes)
+        f_wav.flush()
+        with sr.AudioFile(f_wav.name) as source:
+            audio = recognizer.record(source)
+        try:
+            return recognizer.recognize_google(audio, language=lang)
+        except sr.UnknownValueError:
+            return ""
+
+
+async def analyze_audio_free_stt(
+    aac_bytes: bytes, station_key: str = "rthk_radio1"
+) -> Dict[str, Any]:
     """
-    Fast local Cantonese/English extractor for RTHK traffic bulletins when no API key is configured.
-    Splits sentences/clauses and matches against known HK mobile speed enforcement corridors.
+    Zero-API-key, 100% free Cantonese (zh-HK) / English (en-HK) transcription of live RTHK audio
+    + Hong Kong speed camera corridor extraction. Works anywhere with no accounts or keys!
     """
-    # Split on Chinese/English punctuation and newlines
-    clauses = re.split(r"[。！？；\n.!?;]+|以及|另外|同埋| and ", bulletin_text)
+    wav_bytes = await asyncio.to_thread(_convert_aac_to_wav, aac_bytes)
+    if not wav_bytes:
+        raise RuntimeError("Audio conversion to WAV failed (ffmpeg/afconvert unavailable)")
+
+    lang = "zh-HK" if station_key == "rthk_radio1" else "en-HK"
+    transcript = await asyncio.to_thread(_recognize_wav_sync, wav_bytes, lang)
+    if not transcript:
+        return {"transcript": "(No speech detected in this clip)", "locations": []}
+
+    return local_extract_locations_from_text(transcript, require_speed_keyword=True)
+
+
+def local_extract_locations_from_text(
+    bulletin_text: str, require_speed_keyword: bool = False
+) -> Dict[str, Any]:
+    """
+    Fast local Cantonese/English extractor for RTHK traffic bulletins.
+    Works on both punctuated text AND unpunctuated live speech transcripts!
+    """
+    text_lower = (bulletin_text or "").lower()
+    if require_speed_keyword:
+        if not any(kw in text_lower for kw in SPEED_CONTEXT_KEYWORDS):
+            return {"transcript": bulletin_text, "locations": []}
+
     found: List[Dict[str, Any]] = []
     seen_coords = set()
 
-    for clause in clauses:
-        c = clause.strip()
-        if not c:
+    # Match every known HK corridor whose road name or specific landmark appears in the transcript
+    for spot in HK_HOTSPOTS:
+        road_en = spot["road_en"].lower()
+        road_zh = spot["road_zh"].lower()
+        matched_road = (road_en and road_en in text_lower) or (road_zh and road_zh in text_lower)
+        if not matched_road:
             continue
-        spot = match_hk_hotspot(c)
-        if spot:
-            coord_key = (round(spot["lat"], 3), round(spot["lng"], 3))
-            if coord_key in seen_coords:
-                continue
-            seen_coords.add(coord_key)
-            found.append(
-                {
-                    "road_en": spot["road_en"],
-                    "road_zh": spot["road_zh"],
-                    "direction_en": spot["direction_en"],
-                    "direction_zh": spot["direction_zh"],
-                    "landmark_en": spot["landmark_en"],
-                    "landmark_zh": spot["landmark_zh"],
-                    "quote": c[:140],
-                    "confidence": 0.88,
-                }
-            )
 
-    return {"transcript": bulletin_text, "locations": found}
+        # If multiple hotspots share the same road (e.g. Tolo Hwy Science Park vs Tai Po),
+        # prefer the ones whose landmark also matches; if no landmark matches, keep the first one.
+        landmark_keys = [k for k in spot["keys"] if k not in (road_en, road_zh)]
+        landmark_hit = any(k in text_lower for k in landmark_keys)
+        coord_key = (round(spot["lat"], 3), round(spot["lng"], 3))
+        if coord_key in seen_coords:
+            continue
+
+        found.append(
+            {
+                "road_en": spot["road_en"],
+                "road_zh": spot["road_zh"],
+                "direction_en": spot["direction_en"],
+                "direction_zh": spot["direction_zh"],
+                "landmark_en": spot["landmark_en"],
+                "landmark_zh": spot["landmark_zh"],
+                "quote": bulletin_text[:180],
+                "confidence": 0.92 if landmark_hit else 0.82,
+                "_landmark_hit": landmark_hit,
+                "_coord_key": coord_key,
+            }
+        )
+        seen_coords.add(coord_key)
+
+    # Deduplicate same road when a specific landmark matched on that road
+    roads_with_landmark = {f["road_en"] for f in found if f["_landmark_hit"]}
+    cleaned: List[Dict[str, Any]] = []
+    seen_roads_generic = set()
+    for f in found:
+        if f["road_en"] in roads_with_landmark and not f["_landmark_hit"]:
+            continue
+        if not f["_landmark_hit"]:
+            if f["road_en"] in seen_roads_generic:
+                continue
+            seen_roads_generic.add(f["road_en"])
+        f.pop("_landmark_hit", None)
+        f.pop("_coord_key", None)
+        cleaned.append(f)
+
+    return {"transcript": bulletin_text, "locations": cleaned}
 
 
 async def persist_extracted_locations(
@@ -447,28 +554,13 @@ async def scan_rthk_station(station_key: str = "rthk_radio1", duration_sec: int 
             )
             return {"ok": False, "log": log, "cameras": [], "audio_bytes": 0}
 
-        if not groq_key and not gemini_key:
-            log = add_radio_log(
-                station=station_key,
-                duration_sec=actual_sec,
-                transcript=f"[Live RTHK audio captured: {len(aac_bytes) // 1024} KB AAC ({actual_sec}s). Add a free GROQ_API_KEY (works in HK!) in Setup to transcribe.]",
-                extracted_count=0,
-                status="audio_captured_no_key",
-                error_message="GROQ_API_KEY / GEMINI_API_KEY not configured",
-            )
-            return {
-                "ok": True,
-                "needs_api_key": True,
-                "audio_bytes": len(aac_bytes),
-                "duration_sec": actual_sec,
-                "log": log,
-                "cameras": [],
-            }
-
         if groq_key:
             result = await analyze_audio_with_groq(aac_bytes, groq_key, station_key=station_key)
-        else:
+        elif gemini_key:
             result = await analyze_audio_with_gemini(aac_bytes, gemini_key)
+        else:
+            # Built-in 100% free Cantonese (zh-HK) / English (en-HK) Speech-to-Text — zero API keys needed!
+            result = await analyze_audio_free_stt(aac_bytes, station_key=station_key)
         transcript = result.get("transcript", "")
         locations = result.get("locations", [])
         saved = await persist_extracted_locations(locations, source=station_key)
