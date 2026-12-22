@@ -48,22 +48,27 @@ _TTS_CACHE_MAX = 64
 
 
 async def _rthk_half_hour_scheduler() -> None:
-    """Background loop that checks every 30s and scans RTHK around :01 and :31 HKT when enabled."""
+    """
+    Background loop that monitors the full RTHK traffic bulletin window (:01-:05 and :31-:35 HKT).
+    Scans 30-second audio slices each minute in that window so it catches 'Safe driving speed locations'
+    even when announced at the end of the news/traffic report.
+    """
     global _last_auto_scan_slot
     while True:
         try:
             enabled = get_setting("auto_scan_enabled", "true" if AUTO_SCAN_ENABLED else "false") == "true"
             if enabled:
                 now = now_hkt()
-                if now.minute in (1, 2, 31, 32):
-                    slot = f"{now.strftime('%Y-%m-%d %H')}:{30 if now.minute >= 30 else 0:02d}"
+                # Scan across the full 5-minute traffic bulletin window after :00 and :30
+                if now.minute in (1, 2, 3, 4, 5, 31, 32, 33, 34, 35):
+                    slot = now.strftime("%Y-%m-%d %H:%M")
                     if slot != _last_auto_scan_slot:
                         _last_auto_scan_slot = slot
                         station = get_setting("default_station", "rthk_radio1")
-                        await scan_rthk_station(station_key=station, duration_sec=SCAN_WINDOW_SECONDS)
+                        await scan_rthk_station(station_key=station, duration_sec=30)
         except Exception:
             pass
-        await asyncio.sleep(30)
+        await asyncio.sleep(20)
 
 
 @asynccontextmanager

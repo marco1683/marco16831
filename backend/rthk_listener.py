@@ -267,7 +267,10 @@ async def analyze_text_with_gemini(bulletin_text: str, api_key: str) -> Dict[str
 SPEED_CONTEXT_KEYWORDS = [
     "安全車速",
     "車速位置",
+    "車速地點",
     "安全駕駛",
+    "駕駛車速",
+    "留意車速",
     "流動偵速",
     "偵速",
     "測速",
@@ -280,6 +283,7 @@ SPEED_CONTEXT_KEYWORDS = [
     "speed camera",
     "speed check",
     "speed enforcement",
+    "radar",
 ]
 
 
@@ -345,7 +349,7 @@ def local_extract_locations_from_text(
 ) -> Dict[str, Any]:
     """
     Fast local Cantonese/English extractor for RTHK traffic bulletins.
-    Works on both punctuated text AND unpunctuated live speech transcripts!
+    Supports unpunctuated live speech transcripts AND Cantonese STT homophone typos!
     """
     text_lower = (bulletin_text or "").lower()
     if require_speed_keyword:
@@ -355,17 +359,15 @@ def local_extract_locations_from_text(
     found: List[Dict[str, Any]] = []
     seen_coords = set()
 
-    # Match every known HK corridor whose road name or specific landmark appears in the transcript
+    # Match every known HK corridor using road_keys (includes Cantonese STT homophone aliases!)
     for spot in HK_HOTSPOTS:
-        road_en = spot["road_en"].lower()
-        road_zh = spot["road_zh"].lower()
-        matched_road = (road_en and road_en in text_lower) or (road_zh and road_zh in text_lower)
+        road_aliases = [k.lower() for k in spot.get("road_keys", [spot["road_en"], spot["road_zh"]])]
+        matched_road = any(alias and alias in text_lower for alias in road_aliases)
         if not matched_road:
             continue
 
-        # If multiple hotspots share the same road (e.g. Tolo Hwy Science Park vs Tai Po),
-        # prefer the ones whose landmark also matches; if no landmark matches, keep the first one.
-        landmark_keys = [k for k in spot["keys"] if k not in (road_en, road_zh)]
+        # Landmark keys = all keys that are not road aliases
+        landmark_keys = [k.lower() for k in spot["keys"] if k.lower() not in road_aliases]
         landmark_hit = any(k in text_lower for k in landmark_keys)
         coord_key = (round(spot["lat"], 3), round(spot["lng"], 3))
         if coord_key in seen_coords:
@@ -380,7 +382,7 @@ def local_extract_locations_from_text(
                 "landmark_en": spot["landmark_en"],
                 "landmark_zh": spot["landmark_zh"],
                 "quote": bulletin_text[:180],
-                "confidence": 0.92 if landmark_hit else 0.82,
+                "confidence": 0.92 if landmark_hit else 0.84,
                 "_landmark_hit": landmark_hit,
                 "_coord_key": coord_key,
             }
