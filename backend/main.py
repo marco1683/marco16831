@@ -49,9 +49,10 @@ _TTS_CACHE_MAX = 64
 
 async def _rthk_half_hour_scheduler() -> None:
     """
-    Background loop that monitors the full RTHK traffic bulletin window (:01-:05 and :31-:35 HKT).
-    Scans 30-second audio slices each minute in that window so it catches 'Safe driving speed locations'
-    even when announced at the end of the news/traffic report.
+    Background loop tuned to RTHK Radio 1's actual traffic bulletin timing:
+    - Top of the hour: News (:00-:03) -> Weather (:04) -> Finance (:05) -> Traffic News (:05-:09)
+    - Half hour: Short News (:30-:31) -> Traffic News (:31-:36)
+    Scans 30-second slices across these exact windows so it catches 「安全車速位置」.
     """
     global _last_auto_scan_slot
     while True:
@@ -59,8 +60,7 @@ async def _rthk_half_hour_scheduler() -> None:
             enabled = get_setting("auto_scan_enabled", "true" if AUTO_SCAN_ENABLED else "false") == "true"
             if enabled:
                 now = now_hkt()
-                # Scan across the full 5-minute traffic bulletin window after :00 and :30
-                if now.minute in (1, 2, 3, 4, 5, 31, 32, 33, 34, 35):
+                if now.minute in (5, 6, 7, 8, 9, 31, 32, 33, 34, 35, 36):
                     slot = now.strftime("%Y-%m-%d %H:%M")
                     if slot != _last_auto_scan_slot:
                         _last_auto_scan_slot = slot
